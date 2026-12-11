@@ -11,12 +11,14 @@ EXIT_OK = 0
 EXIT_FAILURE = 1
 JSON_INDENT = 2
 JSON_SUFFIX = ".json"
+TEXT_ENCODING = "utf-8-sig"
+PIPED_INPUT_PATH = Path("stdin")
 JSON_OPENERS = ("{", "[")
 QUOTE_CHARACTERS = "\"'"
 ENV_COMMENT_PREFIX = "#"
 BOOLEAN_WORDS = {"true", "false"}
 HTTP_METHOD_WORDS = {"get", "post", "put", "patch", "delete", "head", "options"}
-REMOVED_TOP_LEVEL_KEYS = ("redis", "database")
+REMOVED_TOP_LEVEL_KEYS = ("redisuniv", "database")
 MIN_RANDOM_TOKEN_LENGTH = 24
 MIN_RANDOM_TOKEN_ENTROPY = 4.0
 HEADER_NAME_FIELDS = {"path", "name", "header", "key"}
@@ -258,15 +260,29 @@ def read_arguments(argv):
     parser = argparse.ArgumentParser(
         description="Print an env or JSON file with secret values replaced by " + REDACTED
     )
-    parser.add_argument("path", type=Path)
-    return parser.parse_args(argv)
+    parser.add_argument("path", type=Path, nargs="?")
+    parser.add_argument(
+        "--stdin", action="store_true", help="read the file text from piped input, such as from git show"
+    )
+    arguments = parser.parse_args(argv)
+    if arguments.stdin and arguments.path is not None:
+        parser.error("give a file path or --stdin, not both")
+    if not arguments.stdin and arguments.path is None:
+        parser.error("give a file path or --stdin")
+    return arguments
+
+
+def read_input_text(arguments):
+    if arguments.stdin:
+        return sys.stdin.buffer.read().decode(TEXT_ENCODING)
+    return arguments.path.read_text(encoding=TEXT_ENCODING)
 
 
 def main(argv):
     arguments = read_arguments(argv)
     try:
-        text = arguments.path.read_text(encoding="utf-8-sig")
-        output = sanitize_document(arguments.path, text)
+        text = read_input_text(arguments)
+        output = sanitize_document(arguments.path or PIPED_INPUT_PATH, text)
     except UnicodeDecodeError:
         print("error: file is not valid UTF-8 text", file=sys.stderr)
         return EXIT_FAILURE

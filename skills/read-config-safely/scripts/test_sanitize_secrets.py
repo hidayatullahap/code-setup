@@ -47,6 +47,12 @@ def run_script_on_bytes(content, file_name):
         )
 
 
+def run_script_on_piped_input(content, *extra_arguments):
+    return subprocess.run(
+        [sys.executable, str(SCRIPT_PATH), *extra_arguments], input=content, capture_output=True
+    )
+
+
 class SecretKeyNameTests(unittest.TestCase):
     def test_secret_looking_names_hide_their_value(self):
         names = (
@@ -191,7 +197,7 @@ class RemovalTests(unittest.TestCase):
         self.assertIn("https://example.com", output)
 
     def test_removed_top_level_blocks_ignore_letter_case(self):
-        for block_name in ("Redis", "Database", "database", "REDIS", "redis"):
+        for block_name in ("RedisUniv", "Database", "database", "REDISUNIV", "redisUniv"):
             with self.subTest(block_name=block_name):
                 output = sanitize_json_value({block_name: {"Name": "block-content"}, "Other": "kept"})
                 self.assertNotIn("block-content", output)
@@ -252,7 +258,7 @@ class EnvFileTests(unittest.TestCase):
         self.assertNotIn("just some words", output)
 
     def test_ip_url_and_removed_blocks_are_dropped(self):
-        text = "HOST=http://10.0.0.5:8080\nDATABASE=prod-db\nRedis=cache-host\ndatabase=lowercase-db\nKEEP=yes"
+        text = "HOST=http://10.0.0.5:8080\nDATABASE=prod-db\nRedisUniv=cache-host\ndatabase=lowercase-db\nKEEP=yes"
         output = sanitize_env_text(text)
         for hidden in ("10.0.0.5", "prod-db", "cache-host", "lowercase-db"):
             self.assertNotIn(hidden, output)
@@ -296,6 +302,35 @@ class CommandLineTests(unittest.TestCase):
         self.assertEqual(result.returncode, EXIT_FAILURE)
         self.assertIn(b"error:", result.stderr)
         self.assertNotIn(b"Traceback", result.stderr)
+
+    def test_piped_env_text_is_sanitized(self):
+        content = f"DB_PASSWORD={SECRET}\nDB_HOST=example.com\n".encode()
+        result = run_script_on_piped_input(content, "--stdin")
+        self.assertEqual(result.returncode, EXIT_OK)
+        self.assertNotIn(SECRET.encode(), result.stdout)
+        self.assertIn(b"DB_HOST=example.com", result.stdout)
+
+    def test_piped_json_text_is_sanitized(self):
+        content = b"\xef\xbb\xbf" + json.dumps({"password": SECRET, "Host": "example.com"}).encode()
+        result = run_script_on_piped_input(content, "--stdin")
+        self.assertEqual(result.returncode, EXIT_OK)
+        self.assertNotIn(SECRET.encode(), result.stdout)
+        self.assertIn(b"example.com", result.stdout)
+
+    def test_piped_invalid_json_fails_without_printing_the_content(self):
+        result = run_script_on_piped_input(('{"password": "%s",}' % SECRET).encode(), "--stdin")
+        self.assertEqual(result.returncode, EXIT_FAILURE)
+        self.assertNotIn(SECRET.encode(), result.stderr + result.stdout)
+
+    def test_path_and_stdin_together_are_refused(self):
+        result = run_script_on_piped_input(b"", "--stdin", "config.json")
+        self.assertNotEqual(result.returncode, EXIT_OK)
+        self.assertIn(b"not both", result.stderr)
+
+    def test_no_path_and_no_stdin_is_refused(self):
+        result = run_script_on_piped_input(b"")
+        self.assertNotEqual(result.returncode, EXIT_OK)
+        self.assertIn(b"error:", result.stderr)
 
 
 if __name__ == "__main__":
