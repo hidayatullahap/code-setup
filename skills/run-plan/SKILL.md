@@ -1,13 +1,15 @@
 ---
 name: run-plan
 description: Carry out a plan file as an orchestrator. Splits the plan into repo tasks, sends each to a Sonnet worker agent, has an Opus reviewer agent check each result, and keeps the run log inside the plan file.
-argument-hint: <path to plan file, relative to the working directory>
+argument-hint: <path to plan file, relative to the working directory> [scope message, e.g. only §3 and §5]
 disable-model-invocation: true
 ---
 
 # Run a plan with worker agents
 
-Plan file: $ARGUMENTS
+Arguments: $ARGUMENTS
+
+The first word is the plan file path. Everything after it is the optional scope message. It says which part of the plan to carry out, for example "only §3 and §5" or "only exp-notification". With no scope message, the whole plan runs.
 
 You are the orchestrator. You read the plan, hand out tasks, check results, and keep the run log. You never edit repo code yourself.
 
@@ -24,20 +26,25 @@ You are the orchestrator. You read the plan, hand out tasks, check results, and 
 
 1. If no plan path was given, ask for it and stop.
 2. Read the plan. If it has a `## Run log` section, this is a resume: skip tasks marked `DONE` and start from the first task that is not.
-3. If any item under "Open questions" is not marked "Decided", stop and ask the user. Ask in plain text, at most 3 questions at once.
-4. Build the task list from the plan's "Order of work" section. One task is one repo, or one step the plan names. Note which plan sections belong to each task.
-5. If the plan has no order of work, a task's scope is unclear, or a repo path or branch cannot be found, stop and ask.
-6. Write the task list into a new `## Run log` section at the end of the plan (format below), every task `TODO`. Then start. Do not wait for approval.
+3. Build the task list from the plan's "Order of work" section. One task is one repo, or one step the plan names. Note which plan sections belong to each task.
+4. If the plan has no order of work, a task's scope is unclear, or a repo path or branch cannot be found, stop and ask.
+5. Apply the scope message, if there is one:
+   - Match it to the plan's section tags (§ numbers), repo names, or task names. Mark each matching task `TODO`. Mark every other task `SKIPPED`. If the message names only some sections of a repo, that task runs with only those sections.
+   - If any part of the message matches nothing in the plan, or the message can be read more than one way, stop and ask. Never guess.
+   - If a selected task needs the result of an earlier task that is not `DONE` and not selected, stop and ask: run that earlier task too, or continue without it.
+   - A `SKIPPED` task is not finished work. On a later run with a new scope, treat `SKIPPED` like `TODO`.
+6. If any item under "Open questions" that touches the selected tasks is not marked "Decided", stop and ask the user. Ask in plain text, at most 3 questions at once. Ignore open questions that touch only `SKIPPED` tasks.
+7. Write the task list into the `## Run log` section at the end of the plan (format below), with the scope message on the `Scope:` line. On a resume, update the existing table and keep the old rows and decisions. Then start. Do not wait for approval.
 
 ## Step 2 – Run each task
 
-For each task, in the plan's order:
+For each task that is not `DONE` or `SKIPPED`, in the plan's order:
 
 1. Start a `plan-worker` with this brief, and nothing more:
    ```
    Plan: <plan path>
    Task: <repo name> – <one line on what to do>
-   Sections to follow: <section numbers>
+   Sections to follow: <section numbers, only the selected ones when a scope message limits the task>
    Repo path: <path given in the plan, or in the repo index the workspace CLAUDE.md points to>
    Branch: <branch from the plan>
    Other notes from the run so far: <decisions the user gave during this run that touch this task, or "none">
@@ -67,10 +74,11 @@ When one comes back:
 ## Run log
 
 Started: <date>. Last update: <date>.
+Scope: <scope message from the user, or "whole plan">
 
 | Task | State | Fix rounds | Uncommitted files | Notes |
 |---|---|---|---|---|
-| <repo> | TODO / RUNNING / REVIEW / DONE / BLOCKED / NEEDS_DECISION | 0–2 | <short list or "none"> | <one line> |
+| <repo> | TODO / RUNNING / REVIEW / DONE / BLOCKED / NEEDS_DECISION / SKIPPED | 0–2 | <short list or "none"> | <one line> |
 
 ### Decisions during the run
 - <date> <repo>: <question> → <answer>
@@ -84,9 +92,10 @@ Keep each row short. File lists longer than about 8 files: give the count and th
 
 ## Step 3 – Final report
 
-When every task is `DONE` or `BLOCKED`:
+When every task is `DONE`, `BLOCKED` or `SKIPPED`:
 1. Update the run log one last time.
 2. Reply to the user with:
+   - the scope that ran, and which tasks were `SKIPPED` because of it
    - one line per task: state and what changed
    - everything under "For the user"
    - every `BLOCKED` task and why

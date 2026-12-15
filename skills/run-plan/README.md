@@ -4,7 +4,7 @@ Runs a plan file with helper agents. A worker agent does each task. A reviewer a
 
 ## Files
 
-- `SKILL.md` – the skill. Start it with `/run-plan <path to plan file>`.
+- `SKILL.md` – the skill. Start it with `/run-plan <path to plan file>`. Add a scope message after the path to run only part of the plan, for example `/run-plan plan.md only §3 and §5`.
 - `agents/plan-worker.md` – the worker agent. It does one task in one repo.
 - `agents/plan-reviewer.md` – the reviewer agent. It checks one finished task and changes nothing.
 
